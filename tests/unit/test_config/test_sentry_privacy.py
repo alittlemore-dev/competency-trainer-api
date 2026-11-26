@@ -4,7 +4,11 @@ from uuid import uuid4
 
 import pytest
 import sentry_sdk
+from httpx import ASGITransport, AsyncClient
+from litestar import Litestar, get
+from sentry_sdk import logger as sentry_logger
 from sentry_sdk.envelope import Envelope
+from sentry_sdk.integrations.asgi import SentryAsgiMiddleware
 from sentry_sdk.transport import Transport
 
 from infra.config.initializers import init_sentry
@@ -44,6 +48,7 @@ def test_serialized_sentry_events_exclude_credential_locals_and_request_data(
         dsn="https://public@example.invalid/1",
         transport=transport,
         default_integrations=False,
+        spotlight=False,
         integrations=[],
     )
     credential = uuid4().hex
@@ -86,3 +91,42 @@ def test_serialized_sentry_events_exclude_credential_locals_and_request_data(
     }
     if event_kind == "exception":
         assert event["exception"]["values"][0]["type"] == "RuntimeError"
+
+
+async def test_sentry_request_logs_exclude_inbound_user_agent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(settings.sentry, "use", True)
+    with patch("infra.config.initializers.sentry_sdk.init") as initialize:
+        init_sentry()
+    transport = OfflineSentryTransport()
+    options = dict(initialize.call_args.kwargs)
+    options.update(
+        dsn="https://public@example.invalid/1",
+        transport=transport,
+        default_integrations=False,
+        spotlight=False,
+        auto_enabling_integrations=False,
+        integrations=[],
+    )
+
+    @get("/", sync_to_thread=False)
+    def report() -> str:
+        sentry_logger.info("Offline request log")
+        return "ok"
+
+    app = SentryAsgiMiddleware(Litestar(route_handlers=[report]))
+    user_agent = uuid4().hex
+    with sentry_sdk.Client(**options) as sdk_client, sentry_sdk.isolation_scope() as scope:
+        scope.set_client(sdk_client)
+        async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+            response = await client.get("/", headers={"User-Agent": user_agent})
+    assert response.status_code == 200
+
+    logs = [
+        item for envelope in transport.envelopes for item in envelope.items if item.type == "log"
+    ]
+    assert len(logs) == 1
+    serialized = logs[0].get_bytes().decode()
+    assert "Offline request log" in serialized
+    assert user_agent not in serialized

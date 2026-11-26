@@ -1,4 +1,4 @@
-import datetime
+import datetime as dt
 import re
 from dataclasses import asdict
 from typing import Literal, Self
@@ -61,7 +61,7 @@ class AnalyticsVisitRequest(CamelCaseSchema):
 
 
 class AnalyticsDailyResponse(CamelCaseSchema):
-    date: datetime.date = Field(description="UTC date of the aggregate.", examples=["2026-10-15"])
+    date: dt.date = Field(description="UTC date of the aggregate.", examples=["2026-10-15"])
     target_id: str = Field(
         description="Site page category, or matrix target as sheet-key/question-slug.",
         examples=["articles"],
@@ -101,10 +101,10 @@ class AnalyticsDailyResponse(CamelCaseSchema):
 
 
 class AnalyticsReportResponse(CamelCaseSchema):
-    date_from: datetime.date = Field(
+    date_from: dt.date = Field(
         description="Inclusive first UTC date in the report.", examples=["2026-10-01"]
     )
-    date_to: datetime.date = Field(
+    date_to: dt.date = Field(
         description="Inclusive last UTC date in the report.", examples=["2026-10-15"]
     )
     kind: AnalyticsKind = Field(
